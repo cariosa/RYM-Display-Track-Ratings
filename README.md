@@ -1,7 +1,7 @@
 RYM-Display-Track-Ratings
 Shows average track ratings, the track page genre and rankings, and each track's own voted genres and descriptors directly on RYM release pages.
 
-Disclaimer: This is an unofficial, fan-made script. It is not affiliated with or endorsed by RateYourMusic/Sonemic. RYM's Terms of Service prohibit automated tools that access or copy site content, and allow RYM to terminate accounts that use them. Use it at your own risk, fetch sparingly, and don't use it on an account you can't afford to lose.
+**Disclaimer**: This is an unofficial, fan-made script. It is not affiliated with or endorsed by RateYourMusic/Sonemic. RYM's Terms of Service prohibit automated tools that access or copy site content, and allow RYM to terminate accounts that use them. Use it at your own risk, fetch sparingly, and don't use it on an account you can't afford to lose.
 
 <img width="704" height="1224" alt="Fetched Ratings and Data - RYM Display Track Ratings" src="https://github.com/user-attachments/assets/adbebf47-3282-4491-9ffe-95cb5b2cd4d3" />
 
@@ -15,7 +15,7 @@ A small toolbar appears above the tracklist:
 - **Fetch Ratings** loads ratings, page genre and rankings.
 - **Fetch track details** loads the per-track genres and descriptors.
 - **Show** toggles the display, and the gear menu has Expand all, Page genre beside details, Hide inherited and Clear data for this release.
-- The gear menu's Single fetch button replaces both fetch buttons with one Fetch all button that loads ratings, then track details.
+- The gear menu's **Single fetch button** replaces both fetch buttons with one Fetch all button that loads ratings, then track details.
 
 Click a running fetch button again to stop it. Shift+click refetches everything, even data that is still fresh.
 
