@@ -18,8 +18,7 @@ A small toolbar appears above the tracklist:
 
 - **Fetch Ratings** loads ratings, page genre and rankings.
 - **Fetch track details** loads the per-track genres and descriptors.
-- **Show** toggles the display, and the gear menu has Expand all, Page genre beside details, Hide inherited and Clear data for this release.
-- The gear menu's **Single fetch button** replaces both fetch buttons with one **Fetch all** button that loads ratings, then track details.
+- **Show** toggles the display.
 
 Click a running fetch button again to stop it. Shift+click refetches everything, even data that is still fresh.
 
