@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         RYM Display Track Ratings
 // @namespace    http://tampermonkey.net/
-// @version      2.0
+// @version      2.1
 // @description  Shows average track ratings, the track page genre and rankings, and each track's own voted genres and descriptors directly on RYM release pages.
 // @author       cariosa
 // @match        https://rateyourmusic.com/release/*
@@ -16,6 +16,10 @@
 // ==/UserScript==
 
 /*
+ * v2.1
+ *  - Descriptor vote counts are read too and shown on hover, like genres. Track details stored by 2.0 are refetched once.
+ *  - Gear menu option "Single fetch button": one "Fetch all" button fetches ratings, then track details.
+ *
  * v2.0
  *  - Descriptor links are computed from the name (album charts); genre links come from the vote response.
  *  - Toolbar above the tracklist: [Fetch Ratings] [Fetch track details] [x Show] [⚙]. While a fetch runs, its button reads
@@ -35,9 +39,10 @@
   // ── Constants and defaults
   const PFX = 'rtr:';
   const CHUNK = 3; // tracks fetched at a time
+  const DETAILS_V = 2; // v2: descriptor vote counts; older records are refetched once
   const DEFAULTS = {
     settings: { delayMs: 1500, cacheDays: 7 },
-    ui: { show: true, expandAll: false, pageGenreInline: true, hideInherited: true },
+    ui: { show: true, expandAll: false, pageGenreInline: true, hideInherited: true, singleButton: false },
   };
   const INHERITED_RE = /Inherited from release/i;
   const SM_RE = /\u2937\s*Scenes\s*&\s*Movements/i; // parent line of scene/movement genre items
@@ -247,7 +252,7 @@
       }
       if (inh) { inherited.push(x); return; }
       own.push(x);
-      const m = item.textContent.match(/voted for:\s*\(\s*(\d+)\s*\)/i);
+      const m = item.textContent.match(/voted for:\s*\(\s*(\d+)\b/i);
       if (m) votes[x.n] = parseInt(m[1], 10);
     });
     return { own: uniqN(own), inherited: uniqN(inherited), scenes: uniqN(scene), movements: uniqN(movement), other: uniqN(other), votes };
@@ -346,7 +351,7 @@
     const rid = releaseId();
     if (!rid) throw new RtrError('protocol', 'No RYM release id found on this page.');
     const rec = loadDetails(rid);
-    const pending = pageTracks().filter((t) => force || !isFresh(rec.tracks[t.pos]));
+    const pending = pageTracks().filter((t) => force || !isFresh(rec.tracks[t.pos]) || (rec.tracks[t.pos].v || 1) < DETAILS_V);
     if (!pending.length) return { status: 'done', reason: null, failed: [], remaining: 0, none: true };
     const kinds = sceneMovementKinds();
     let ulv = await getUlv(rid);
@@ -356,6 +361,7 @@
         fetchDescriptors(ulv, rid, t.pos, sig),
       ]);
       rec.tracks[t.pos] = {
+        v: DETAILS_V,
         fetchedAt: new Date().toISOString(),
         genres: g.genres, inherited: g.inherited,
         scenes: g.scenes, movements: g.movements, scenesMovements: g.scenesMovements,
@@ -559,13 +565,14 @@
     t.status.classList.toggle('rtr-err', !!isErr);
   });
   function setRunning(kind, progress) {
+    const idle = { ratings: 'Fetch Ratings', details: 'Fetch track details', all: 'Fetch all' };
     toolbars.forEach((t) => {
-      t.bR.textContent = kind === 'ratings' ? `Stop ${progress}` : 'Fetch Ratings';
-      t.bD.textContent = kind === 'details' ? `Stop ${progress}` : 'Fetch track details';
-      t.bR.style.opacity = kind === 'details' ? '0.5' : '';
-      t.bR.style.pointerEvents = kind === 'details' ? 'none' : '';
-      t.bD.style.opacity = kind === 'ratings' ? '0.5' : '';
-      t.bD.style.pointerEvents = kind === 'ratings' ? 'none' : '';
+      [['ratings', t.bR], ['details', t.bD], ['all', t.bA]].forEach(([k, b]) => {
+        b.textContent = kind === k ? `Stop ${progress}` : idle[k];
+        const off = !!kind && kind !== k;
+        b.style.opacity = off ? '0.5' : '';
+        b.style.pointerEvents = off ? 'none' : '';
+      });
     });
   }
   function applyView() {
@@ -579,19 +586,40 @@
     S.ctl = new AbortController();
     S.kind = kind;
     setStatus('');
-    const label = kind === 'ratings' ? 'Ratings' : 'Track details';
+    const LABELS = { ratings: 'Ratings', details: 'Track details' };
+    const steps = kind === 'all' ? ['ratings', 'details'] : [kind];
+    const msgs = [];
+    let isErr = false;
     try {
       setRunning(kind, '…');
-      const run = kind === 'ratings' ? fetchRatings : fetchDetails;
-      const res = await run(S.ctl.signal, !!(e && e.shiftKey), (done, total) => {
-        setRunning(kind, `${done}/${total}`);
-        applyView();
-      });
-      if (res.failed.length) console.warn(`[RYM Track Ratings] failed (${kind}):`, res.failed);
-      const tail = res.failed.length ? ` ${res.failed.length} failed (see console).` : '';
-      if (res.none) setStatus(`${label}: everything is already fresh (Shift+click to refetch).`);
-      else if (res.status === 'done') setStatus(`${label}: done.${tail}`, !!res.failed.length);
-      else setStatus(`${label} ${res.status}: ${res.reason || 'by you'} (${res.remaining} remaining).${tail}`, res.status === 'halted');
+      for (const step of steps) {
+        if (S.ctl.signal.aborted) break;
+        const label = LABELS[step];
+        const run = step === 'ratings' ? fetchRatings : fetchDetails;
+        let res;
+        try {
+          res = await run(S.ctl.signal, !!(e && e.shiftKey), (done, total) => {
+            setRunning(kind, kind === 'all' ? `${label} ${done}/${total}` : `${done}/${total}`);
+            applyView();
+          });
+        } catch (err) {
+          if (!(err instanceof RtrError) || HALT.has(err.code) || steps.length === 1) throw err;
+          console.error('[RYM Track Ratings]', err);
+          msgs.push(`${label}: ${err.message}`);
+          isErr = true;
+          continue; // e.g. no song links: track details can still be fetched
+        }
+        if (res.failed.length) console.warn(`[RYM Track Ratings] failed (${step}):`, res.failed);
+        const tail = res.failed.length ? ` ${res.failed.length} failed (see console).` : '';
+        if (res.none) msgs.push(`${label}: everything is already fresh (Shift+click to refetch).`);
+        else if (res.status === 'done') { msgs.push(`${label}: done.${tail}`); if (res.failed.length) isErr = true; }
+        else {
+          msgs.push(`${label} ${res.status}: ${res.reason || 'by you'} (${res.remaining} remaining).${tail}`);
+          if (res.status === 'halted') isErr = true;
+          break; // a halt or a stop ends the remaining steps too
+        }
+      }
+      setStatus(msgs.join(' '), isErr);
     } catch (err) {
       console.error('[RYM Track Ratings]', err);
       setStatus(err instanceof RtrError ? err.message : `Unexpected error: ${err && err.message}`, true);
@@ -622,6 +650,8 @@
     bR.title = 'Fetch each song\'s rating, page genre and rankings (3 at a time). Shift+click: refetch all.';
     const bD = makeBtn('Fetch track details', (e) => start('details', e), false);
     bD.title = 'Fetch each track\'s own voted genres and descriptors (3 tracks at a time). Shift+click: refetch all.';
+    const bA = makeBtn('Fetch all', (e) => start('all', e), true);
+    bA.title = 'Fetch ratings, then track details, one after the other. Click again to stop. Shift+click: refetch all.';
     const tShow = makeToggle('Show', () => ui().show, (on) => { setUi({ show: on }); applyView(); });
 
     const menu = el('div', 'rtr-menu');
@@ -633,7 +663,11 @@
     });
     const tPage = makeToggle('Page genre beside details', () => ui().pageGenreInline, (on) => { setUi({ pageGenreInline: on }); applyView(); });
     const tHide = makeToggle('Hide inherited', () => ui().hideInherited, (on) => { setUi({ hideInherited: on }); applyView(); });
-    menu.append(tExpand.el, tPage.el, tHide.el, makeBtn('Clear data for this release', clearReleaseData, false));
+    const tSingle = makeToggle('Single fetch button', () => ui().singleButton, (on) => {
+      setUi({ singleButton: on });
+      toolbars.forEach((t) => t.sync());
+    });
+    menu.append(tExpand.el, tPage.el, tHide.el, tSingle.el, makeBtn('Clear data for this release', clearReleaseData, false));
 
     const gearWrap = el('span', 'rtr-gearwrap');
     const gear = makeBtn('⚙', () => { menu.hidden = !menu.hidden; }, false);
@@ -643,9 +677,16 @@
     document.addEventListener('click', (e) => { if (!gearWrap.contains(e.target)) menu.hidden = true; });
 
     const status = el('div', 'rtr-status');
-    row.append(bR, bD, tShow.el, gearWrap);
+    row.append(bR, bD, bA, tShow.el, gearWrap);
     root.append(row, status);
-    return { root, bR, bD, status, sync: () => { [tShow, tExpand, tPage, tHide].forEach((t) => t.sync()); } };
+    // The button of a running fetch always stays visible, so it can be stopped even if the option changes mid-run.
+    const layout = () => {
+      const single = S.kind ? S.kind === 'all' : !!ui().singleButton;
+      bR.style.display = single ? 'none' : '';
+      bD.style.display = single ? 'none' : '';
+      bA.style.display = single ? '' : 'none';
+    };
+    return { root, bR, bD, bA, status, sync: () => { [tShow, tExpand, tPage, tHide, tSingle].forEach((t) => t.sync()); layout(); } };
   }
 
   function mountToolbars() {
